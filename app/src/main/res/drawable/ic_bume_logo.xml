@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <!-- Rounded dark badge for in-app header -->
+    <path
+        android:fillColor="#161A23"
+        android:pathData="M10,1 L38,1 Q47,1 47,10 L47,38 Q47,47 38,47 L10,47 Q1,47 1,38 L1,10 Q1,1 10,1 Z" />
+
+    <group
+        android:translateX="3.6"
+        android:translateY="3.6"
+        android:scaleX="0.85"
+        android:scaleY="0.85">
+        <!-- Left tilted photo card -->
+        <group
+            android:pivotX="16"
+            android:pivotY="13.5"
+            android:rotation="-10">
+            <path
+                android:fillColor="#00000000"
+                android:strokeColor="#FFFFFF"
+                android:strokeWidth="2.2"
+                android:strokeLineCap="round"
+                android:strokeLineJoin="round"
+                android:pathData="M19.5,20 L8.5,20 Q6,20 6,17.5 L6,8.5 Q6,6 8.5,6 L22.5,6 Q25,6 25,8.5 L25,9.0" />
+            <path
+                android:fillColor="#FFFFFF"
+                android:pathData="M19.5,10.5 m-1.6,0 a1.6,1.6 0 1,0 3.2,0 a1.6,1.6 0 1,0 -3.2,0" />
+            <path
+                android:fillColor="#FFFFFF"
+                android:pathData="M8.5,17.8 L13,12.2 L16.2,15.6 L18.5,13.5 L20.2,17.8 Z" />
+        </group>
+
+        <!-- Right tilted video card -->
+        <group
+            android:pivotX="32"
+            android:pivotY="17"
+            android:rotation="10">
+            <path
+                android:fillColor="#00000000"
+                android:strokeColor="#FFFFFF"
+                android:strokeWidth="2.2"
+                android:strokeLineJoin="round"
+                android:pathData="M25,10 L39,10 Q41.5,10 41.5,12.5 L41.5,21.5 Q41.5,24 39,24 L25,24 Q22.5,24 22.5,21.5 L22.5,12.5 Q22.5,10 25,10 Z" />
+            <path
+                android:fillColor="#FFFFFF"
+                android:pathData="M29.5,13.8 L35.8,17 L29.5,20.2 Z" />
+        </group>
+
+        <!-- Download arrow -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M22.2,26.0 C22.2,24.7 25.8,24.7 25.8,26.0 L25.8,31.2 L28.8,31.2 C29.8,31.2 30.2,32.3 29.5,33.0 L24.7,37.8 C24.3,38.2 23.7,38.2 23.3,37.8 L18.5,33.0 C17.8,32.3 18.2,31.2 19.2,31.2 L22.2,31.2 Z" />
+
+        <!-- U-shaped tray -->
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="2.6"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M14.5,36.0 L14.5,40.0 Q14.5,42.5 17,42.5 L31,42.5 Q33.5,42.5 33.5,40.0 L33.5,36.0" />
+    </group>
+</vector>
