@@ -1,6 +1,7 @@
 """Small Python bridge around gallery-dl and yt-dlp for the Android queue."""
 
 import json
+from post_details import post_details
 import os
 from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
@@ -29,63 +30,6 @@ def _url_records(records, url_message):
             continue
         if record[0] == url_message:
             yield record[1], record[2]
-
-
-def extract_instagram_post(url, cookie_file=None):
-    """Resolve an Instagram post/carousel. DataJob preserves carousel item order."""
-    from gallery_dl import config, job
-    from gallery_dl.extractor.common import Message
-
-    config.clear()
-    config.set(("extractor", "instagram"), "videos", "merged")
-    config.set(("extractor", "instagram"), "static-videos", False)
-    if cookie_file and os.path.isfile(cookie_file):
-        config.set(("extractor", "instagram"), "cookies", cookie_file)
-    config.set(("cache",), "file", os.path.join(os.path.expanduser("~"), "gallery-dl-cache.sqlite"))
-    result = job.DataJob(url)
-    result.run()
-    items = []
-    for media_url, metadata in _url_records(result.data, Message.Url):
-        if not isinstance(media_url, str) or not isinstance(metadata, dict):
-            continue
-        if not media_url.startswith(("https://", "http://")):
-            continue
-
-        video_url = metadata.get("video_url")
-        kind = "VIDEO" if video_url and media_url == video_url else "IMAGE"
-        extension = metadata.get("extension")
-        if not extension:
-            extension = os.path.splitext(urlparse(media_url).path)[1].lstrip(".")
-        if not extension:
-            extension = "mp4" if kind == "VIDEO" else "jpg"
-
-        width = int(metadata.get("width") or 0)
-        height = int(metadata.get("height") or 0)
-        original_width = int(metadata.get("width_original") or 0)
-        original_height = int(metadata.get("height_original") or 0)
-        # Instagram can expose only a cropped/preview candidate. Refuse to enqueue it
-        # when gallery-dl can tell that it is smaller than the post's original dimensions.
-        if kind == "IMAGE" and original_width and original_height and (
-            width < original_width or height < original_height
-        ):
-            raise RuntimeError(
-                "Instagram exposed a lower-resolution image ({}x{}; original {}x{}). "
-                "No preview was queued.".format(width, height, original_width, original_height)
-            )
-
-        headers = dict(metadata.get("_http_headers") or {})
-        headers.setdefault("Referer", "https://www.instagram.com/")
-        items.append(_normalise(media_url, extension, kind, headers, metadata))
-
-    if not items:
-        detail = str(result.exception).strip() if result.exception else ""
-        if detail:
-            raise RuntimeError("gallery-dl could not resolve this Instagram post: " + detail)
-        raise RuntimeError(
-            "gallery-dl could not resolve this Instagram post. It may be unavailable, "
-            "login-gated, or Instagram may be requiring a session cookie."
-        )
-    return json.dumps(items)
 
 
 def extract_x_post(url, photo_size="orig"):
@@ -121,7 +65,7 @@ def extract_x_post(url, photo_size="orig"):
             raise RuntimeError("gallery-dl did not return the selected X image size; no other rendition was queued.")
         headers = dict(metadata.get("_http_headers") or {})
         headers.setdefault("Referer", "https://x.com/")
-        items.append(_normalise(media_url, extension, kind, headers, metadata))
+        items.append({**_normalise(media_url, extension, kind, headers, metadata), **post_details(metadata, "x")})
 
     if not items:
         detail = str(result.exception).strip() if result.exception else ""
@@ -132,11 +76,6 @@ def extract_x_post(url, photo_size="orig"):
             "login-gated, or contain unsupported media."
         )
     return json.dumps(items)
-
-
-def extract_reel(url, cookie_file=None):
-    """Resolve an Instagram Reel with the shared yt-dlp video path."""
-    return _extract_video(url, cookie_file, "instagram", "Reel")
 
 
 def extract_youtube_video(url, cookie_file=None, quality="best"):
@@ -268,6 +207,9 @@ def _extract_video(url, cookie_file, referer_host, label, quality="best", audio_
     if not info:
         raise RuntimeError("yt-dlp returned no playable " + label + ".")
 
+    def video_result(*args, **kwargs):
+        return json.dumps([{**_normalise(*args, **kwargs), **post_details(info, referer_host)}])
+
     all_formats = list(info.get("requested_downloads") or []) + list(info.get("formats") or [])
     def supported_format(item):
         return (
@@ -289,8 +231,8 @@ def _extract_video(url, cookie_file, referer_host, label, quality="best", audio_
         extension = selected_audio.get("ext") or "m4a"
         if extension == "mp4":
             extension = "m4a"
-        return json.dumps([_normalise(selected_audio["url"], extension, "AUDIO",
-                                     _transfer_headers(info, selected_audio, cookiejar, referer_host), selected_audio)])
+        return video_result(selected_audio["url"], extension, "AUDIO",
+                                     _transfer_headers(info, selected_audio, cookiejar, referer_host), selected_audio)
 
     complete = [
         item for item in all_formats
@@ -317,10 +259,10 @@ def _extract_video(url, cookie_file, referer_host, label, quality="best", audio_
     if video and audio and split_score > selected_score:
         video_headers = _transfer_headers(info, video, cookiejar, referer_host)
         audio_headers = _transfer_headers(info, audio, cookiejar, referer_host)
-        return json.dumps([_normalise(
+        return video_result(
             video["url"], "mp4", "VIDEO_MERGE", video_headers, video,
             audio_url=audio["url"], audio_headers=audio_headers,
-        )])
+        )
 
     media_url = selected.get("url") if selected else None
     if not media_url:
@@ -336,4 +278,4 @@ def _extract_video(url, cookie_file, referer_host, label, quality="best", audio_
 
     headers = _transfer_headers(info, selected, cookiejar, referer_host)
     ext = selected.get("ext") or "mp4"
-    return json.dumps([_normalise(media_url, ext, "VIDEO", headers, selected)])
+    return video_result(media_url, ext, "VIDEO", headers, selected)

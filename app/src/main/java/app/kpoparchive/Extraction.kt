@@ -4,10 +4,28 @@ import android.net.Uri
 import android.util.Log
 import com.chaquo.python.Python
 
-data class ExtractedMedia(val url: String, val extension: String, val mediaType: String = "IMAGE", val headersJson: String? = null, val audioUrl: String? = null, val audioHeadersJson: String? = null, val width: Int = 0, val height: Int = 0)
+data class ExtractedMedia(
+    val url: String,
+    val extension: String,
+    val mediaType: String = "IMAGE",
+    val headersJson: String? = null,
+    val audioUrl: String? = null,
+    val audioHeadersJson: String? = null,
+    val width: Int = 0,
+    val height: Int = 0,
+    val sourceId: String? = null,
+    val expectsAudio: Boolean = false,
+    val sourcePosition: Int? = null,
+    val postUrl: String? = null,
+    val author: String? = null,
+    val published: String? = null,
+)
 class ExtractionException(message: String): Exception(message)
 
 internal object UrlInputPolicy {
+    fun isInstagramHost(host: String?): Boolean =
+        host.equals("instagram.com", true) || host?.endsWith(".instagram.com", true) == true
+
     private val links = Regex("https?://[^\\s<>]+|(?<![\\w@.])(?:www\\.|m\\.|music\\.)?(?:youtu\\.be|youtube\\.com|youtube-nocookie\\.com)/[^\\s<>]+", RegexOption.IGNORE_CASE)
     fun extract(text: String): List<String> = links.findAll(text).map {
         val url = it.value.trimEnd('.', ',', ')', ']', '"')
@@ -38,44 +56,45 @@ internal object ImageQualityPolicy {
 
 object PostExtractor {
     @Synchronized
-    fun extract(raw: String, instagramMode: String = "POST", instagramCookieFile: String? = null, xPhotoSize: String = "orig", sessionHeaders: Boolean = false, videoQuality: String = "best", youtubeAudio: Boolean = false): List<ExtractedMedia> {
+    fun extract(raw: String, cookieFile: String? = null, xPhotoSize: String = "orig", sessionHeaders: Boolean = false, videoQuality: String = "best", youtubeAudio: Boolean = false): List<ExtractedMedia> {
         val uri = runCatching { Uri.parse(raw.trim()) }.getOrElse { throw ExtractionException("Enter a valid post URL") }
         val host = uri.host?.lowercase()?.removePrefix("www.") ?: throw ExtractionException("URL has no host")
         val media = when {
-            host == "x.com" || host == "twitter.com" || host.endsWith(".twitter.com") -> extractWithGalleryDl(raw, "extract_x_post", "X", xPhotoSize = xPhotoSize)
-            host == "instagram.com" || host.endsWith(".instagram.com") -> extractInstagram(raw, instagramMode, instagramCookieFile)
-            host == "youtu.be" || host == "youtube.com" || host.endsWith(".youtube.com") || host == "youtube-nocookie.com" || host.endsWith(".youtube-nocookie.com") -> extractWithYtDlp(raw, if (youtubeAudio) "extract_youtube_audio" else "extract_youtube_video", "YouTube", instagramCookieFile, videoQuality)
-            host == "tiktok.com" || host.endsWith(".tiktok.com") -> extractWithYtDlp(raw, "extract_tiktok_video", "TikTok", instagramCookieFile, videoQuality)
+            host == "x.com" || host == "twitter.com" || host.endsWith(".twitter.com") -> extractX(raw, xPhotoSize)
+            UrlInputPolicy.isInstagramHost(host) -> extractInstagram(raw)
+            host == "youtu.be" || host == "youtube.com" || host.endsWith(".youtube.com") || host == "youtube-nocookie.com" || host.endsWith(".youtube-nocookie.com") -> extractWithYtDlp(raw, if (youtubeAudio) "extract_youtube_audio" else "extract_youtube_video", "YouTube", cookieFile, videoQuality)
+            host == "tiktok.com" || host.endsWith(".tiktok.com") -> extractWithYtDlp(raw, "extract_tiktok_video", "TikTok", cookieFile, videoQuality)
             else -> throw ExtractionException("Unsupported host: $host. Use an X, Instagram, YouTube, or TikTok URL.")
         }
         // Cookie headers live only in a worker's memory, never in queue/history rows.
         return if (sessionHeaders) media else media.map { it.copy(headersJson = publicHeaders(it.headersJson), audioHeadersJson = publicHeaders(it.audioHeadersJson)) }
     }
 
-    private fun publicHeaders(json: String?): String? = json?.let {
+    internal fun publicHeaders(json: String?): String? = json?.let {
         val headers = org.json.JSONObject(it)
         headers.keys().asSequence().toList().filter { key -> key.equals("Cookie", true) || key.equals("Authorization", true) }.forEach(headers::remove)
         headers.toString()
     }
 
-    private fun extractInstagram(raw: String, mode: String, cookieFile: String?): List<ExtractedMedia> {
-        val path = Uri.parse(raw).path.orEmpty().lowercase()
-        val reelUrl = mode == "REEL" || path.split('/').any { it == "reel" || it == "reels" }
-        val function = if (reelUrl) "extract_reel" else "extract_instagram_post"
-        return extractWithGalleryDl(raw, function, "Instagram", cookieFile)
+    private fun extractInstagram(raw: String): List<ExtractedMedia> {
+        val json = try {
+            Python.getInstance().getModule("instagram_media").callAttr("extract_instagram", raw).toString()
+        } catch (error: Exception) {
+            val message = error.message.orEmpty().substringAfter(": ").lineSequence().first()
+            Log.w("ArchiveExtractor", "Public Instagram extraction failed")
+            throw ExtractionException(message.ifBlank { "Instagram could not load this public link." })
+        }
+        return parseResolvedMedia(json, "Instagram")
     }
 
-    private fun extractWithGalleryDl(raw: String, function: String, platform: String, cookieFile: String? = null, xPhotoSize: String = "orig"): List<ExtractedMedia> {
+    private fun extractX(raw: String, size: String): List<ExtractedMedia> {
         val json = try {
-            if (function == "extract_x_post") Python.getInstance().getModule("archive_media").callAttr(function, raw, xPhotoSize).toString()
-            else if (cookieFile == null) Python.getInstance().getModule("archive_media").callAttr(function, raw).toString()
-            else Python.getInstance().getModule("archive_media").callAttr(function, raw, cookieFile).toString()
-        } catch (e: Exception) {
-            Log.e("ArchiveExtractor", "Python $function failed for $raw", e)
-            val message = e.message?.lineSequence()?.lastOrNull()?.trim().orEmpty()
-            throw ExtractionException(message.ifBlank { "$platform extraction failed. The post may be unavailable or login-gated." })
+            Python.getInstance().getModule("archive_media").callAttr("extract_x_post", raw, size).toString()
+        } catch (error: Exception) {
+            Log.w("ArchiveExtractor", "X extraction failed")
+            throw ExtractionException(error.message ?: "X extraction failed.")
         }
-        return parseResolvedMedia(json, platform)
+        return parseResolvedMedia(json, "X")
     }
 
     private fun extractWithYtDlp(raw: String, function: String, platform: String, cookieFile: String?, quality: String): List<ExtractedMedia> {
@@ -89,9 +108,9 @@ object PostExtractor {
         return parseResolvedMedia(json, platform)
     }
 
-    private fun parseResolvedMedia(json: String, platform: String): List<ExtractedMedia> {
+    internal fun parseResolvedMedia(json: String, platform: String): List<ExtractedMedia> {
         val parsed = try { org.json.JSONArray(json) } catch (_: Exception) { throw ExtractionException("$platform resolver returned invalid media data") }
-        val result = buildList {
+        val result = buildList<ExtractedMedia> {
             for (i in 0 until parsed.length()) {
                 val item = parsed.optJSONObject(i) ?: continue
                 val url = item.optString("url").takeIf { it.startsWith("https://") } ?: continue
@@ -99,10 +118,15 @@ object PostExtractor {
                 val headers = item.optJSONObject("headers")?.toString()
                 val audioUrl = item.optString("audioUrl").takeIf { it.startsWith("https://") || it.startsWith("http://") }
                 val audioHeaders = item.optJSONObject("audioHeaders")?.toString()
-                add(ExtractedMedia(url, extension, item.optString("mediaType", "IMAGE"), headers, audioUrl, audioHeaders, item.optInt("width"), item.optInt("height")))
+                add(ExtractedMedia(url, extension, item.optString("mediaType", "IMAGE"), headers, audioUrl, audioHeaders, item.optInt("width"), item.optInt("height"),
+                    item.optString("sourceId").takeIf { it.isNotEmpty() }, item.optBoolean("expectsAudio"),
+                    i.takeIf { platform == "Instagram" }, item.optString("postUrl").takeIf { it.isNotBlank() },
+                    item.optString("author").takeIf { it.isNotBlank() },
+                    item.optString("published").takeIf { it.isNotBlank() }))
             }
-        }.distinctBy { it.url }
+        }
+        if (platform == "Instagram" && result.size != parsed.length()) throw ExtractionException("Incomplete Instagram carousel")
         if (result.isEmpty()) throw ExtractionException("$platform did not return downloadable media for this link")
-        return result
+        return if (platform == "Instagram") result else result.distinctBy { it.url }
     }
 }

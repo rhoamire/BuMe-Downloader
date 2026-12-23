@@ -1,19 +1,21 @@
 # Importing session cookies
 
-Some public Instagram, YouTube, or TikTok links require a signed-in browser session. BuMe can import a **Mozilla/Netscape `cookies.txt` file** for each service. YouTube Audio shares the YouTube session. X cookie import is not currently implemented.
+Some public YouTube or TikTok links require a signed-in browser session. BuMe can import a **Mozilla/Netscape `cookies.txt` file** for each service. YouTube Audio shares the YouTube session. X cookie import is not currently implemented.
 
 Cookies are account credentials. Keep exports private, never upload them to an issue or repository, and delete the unencrypted export after importing it. BuMe encrypts imported files with Android Keystore and removes its private temporary copy after extraction. **Forget this session** deletes the app's saved copy; signing out or revoking sessions on the website is how you invalidate the browser session itself.
+
+**Instagram is public-only from 1.0.1 onward.** This update removes the previous Instagram import, key and app-private temporary copies. Browser sessions and exported files outside BuMe remain under your control. Do not export Instagram cookies for BuMe.
 
 ## Import into BuMe
 
 1. Export a cookie file using one of the methods below.
 2. Open **BuMe → Settings → Connected sessions**.
-3. Open the **Cookies** selector and choose **Instagram**, **YouTube**, or **TikTok**.
+3. Open the **Cookies** selector and choose **YouTube** or **TikTok**.
 4. Tap **Import cookies.txt** (or **Replace cookies.txt**).
 5. Select the downloaded file in Android's file picker. No storage-wide permission is needed.
 6. Wait for the import confirmation, then submit the link again or retry its failed download.
 
-Sessions are stored separately: importing YouTube cookies does not replace Instagram cookies. To remove one, select that service and tap **Forget this session**.
+BuMe stores only cookies belonging to the selected service and its subdomains. Each service has its own encrypted file. To remove one, select that service and tap **Forget this session**.
 
 ## Method 1: browser extension on a computer
 
@@ -31,7 +33,7 @@ This method uses **Firefox for Android**, without a computer or root. Mozilla's 
 
 1. Install Firefox for Android and open the official add-on listing above **in Firefox**.
 2. Add the extension and review/grant its requested permissions. You can also find it through Firefox's **Extensions** menu; the menu name varies by version.
-3. Visit `instagram.com`, `youtube.com`, or `tiktok.com` in that Firefox browser and sign in. Being signed into the separate social-media app or another browser does not sign Firefox in.
+3. Visit `youtube.com` or `tiktok.com` in that Firefox browser and sign in. Being signed into the separate social-media app or another browser does not sign Firefox in.
 4. Open Firefox's menu → **Extensions → cookies.txt**, then export/download the cookie file. This extension describes its export as **all cookies**; the file can include other signed-in websites.
 5. Find the exported `.txt` file in Downloads, then import it using BuMe's service selector as described above.
 6. Remove the exported file after import. You can disable/remove the exporter if you no longer need it.
@@ -53,7 +55,6 @@ You can substitute `chrome` where supported. Transfer that file to your phone an
 | Message or symptom | What to do |
 | --- | --- |
 | File rejected | Select a real Netscape `.txt` export, not JSON, HTML, an encrypted archive, or an HTTP header. Files must be at most 2 MB. A normal header starts with `# Netscape HTTP Cookie File` or `# HTTP Cookie File`. |
-| Instagram session missing | Sign into Instagram in the exporting browser and export again. BuMe requires a nonempty Instagram `sessionid` cookie, including `#HttpOnly_` entries where applicable. |
 | YouTube still asks for sign-in | Export a fresh YouTube browser session, replace the YouTube cookies, and retry. YouTube can rotate or revoke sessions and require additional verification. See [yt-dlp's YouTube cookie guidance](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies) for its private-window export procedure. Cookies alone do not solve every challenge; BuMe does not bundle yt-dlp's external JavaScript challenge runtime. |
 | TikTok redirects to `/in/about` | The tested connection reached TikTok's India availability page. Check the intended network connection before retrying. Cookies cannot fix every regional or network restriction. |
 | TikTok media returns HTTP 403 | Refresh the session export and retry on the same intended connection. Matching browser user-agent or other service checks may still be required; success is not guaranteed. |
@@ -63,4 +64,4 @@ Use exports from accounts and content you are authorized to access. Importing co
 
 ## Verification
 
-BuMe's encrypted Instagram import was tested with a user-exported session. YouTube/TikTok cookie forwarding has automated test coverage, and live public downloads have succeeded, but real authenticated cookie imports for those two services were not verified. The phone-only Firefox steps are based on the extension's published Android/Netscape support, not a claim of hands-on testing.
+YouTube/TikTok cookie forwarding has automated test coverage, and live public downloads have succeeded, but real authenticated cookie imports for those two services were not verified. The phone-only Firefox steps are based on the extension's published Android/Netscape support, not a claim of hands-on testing.

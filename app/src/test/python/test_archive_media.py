@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "main" / "python"))
-from archive_media import _normalise_youtube_url, _transfer_headers, _url_records, extract_reel, extract_tiktok_video, extract_x_post, extract_youtube_video, extract_youtube_audio
+from archive_media import _normalise_youtube_url, _transfer_headers, _url_records, extract_tiktok_video, extract_x_post, extract_youtube_video, extract_youtube_audio
 
 
 class DataJobRecordTest(unittest.TestCase):
@@ -26,6 +26,13 @@ class DataJobRecordTest(unittest.TestCase):
 
 
 class GalleryDlXPostTest(unittest.TestCase):
+    def test_author_and_date_come_from_post(self):
+        from datetime import datetime
+        items, _ = self._run([(2, "https://pbs.twimg.com/media/a.jpg?name=orig",
+                               {"date": datetime(2025, 4, 2, 10, 15), "author": {"name": "poster"}})])
+        self.assertEqual(items[0]["author"], "@poster")
+        self.assertEqual(items[0]["published"], "2025-04-02T10:15:00+00:00")
+
     def _run(self, records):
         captured = {}
 
@@ -117,66 +124,15 @@ class _FakeYoutubeDL:
         return io.BytesIO(b"v")
 
 
-class ReelFormatTest(unittest.TestCase):
-    def test_selects_best_muxed_direct_stream(self):
-        captured = {}
-
-        class YoutubeDL(_FakeYoutubeDL):
-            def __init__(self, options):
-                captured["options"] = options
-                super().__init__({"id": "reel", "formats": [
-                    {"url": "https://cdn.example/360.mp4", "height": 360, "vcodec": "h264", "acodec": "aac", "ext": "mp4", "protocol": "https"},
-                    {"url": "https://cdn.example/720.mp4", "height": 720, "vcodec": "h264", "acodec": "aac", "ext": "mp4", "protocol": "https"},
-                ]})
-
-        with patch.dict(sys.modules, {"yt_dlp": SimpleNamespace(YoutubeDL=YoutubeDL)}):
-            items = json.loads(extract_reel("https://www.instagram.com/reel/example/"))
-
-        self.assertNotIn("format", captured["options"])
-        self.assertEqual(items[0]["url"], "https://cdn.example/720.mp4")
-        self.assertEqual(items[0]["mediaType"], "VIDEO")
-
-    def test_forwards_imported_cookie_file_to_ytdlp(self):
-        captured = {}
-
-        class YoutubeDL(_FakeYoutubeDL):
-            def __init__(self, options):
-                captured.update(options)
-                super().__init__({"formats": [
-                    {"url": "https://cdn.example/video.mp4", "vcodec": "h264", "acodec": "aac", "ext": "mp4", "protocol": "https"},
-                ]})
-
-            def extract_info(self, url, download=False):
-                captured["url"] = url
-                return self.info
-
-        with tempfile.NamedTemporaryFile() as cookie_file:
-            with patch.dict(sys.modules, {"yt_dlp": SimpleNamespace(YoutubeDL=YoutubeDL)}):
-                extract_reel("https://www.instagram.com/reel/example/", cookie_file.name)
-        self.assertEqual(captured["cookiefile"], cookie_file.name)
-
-    def test_video_only_stream_is_not_queued_as_a_complete_reel(self):
-        info = {"formats": [
-            {"url": "https://cdn.example/video", "vcodec": "h264", "acodec": "none", "protocol": "https"},
-        ]}
-        with patch.dict(sys.modules, {"yt_dlp": SimpleNamespace(YoutubeDL=lambda _opts: _FakeYoutubeDL(info))}):
-            with self.assertRaisesRegex(RuntimeError, "did not provide a downloadable video and audio"):
-                extract_reel("https://www.instagram.com/reel/example/")
-
-    def test_separate_reel_tracks_are_returned_as_one_merge_task(self):
-        info = {"formats": [
-            {"url": "https://cdn.example/video", "height": 720, "vcodec": "h264", "acodec": "none", "protocol": "https", "http_headers": {"Referer": "https://www.instagram.com/"}},
-            {"url": "https://cdn.example/audio", "abr": 128, "vcodec": "none", "acodec": "aac", "protocol": "https"},
-        ]}
-        with patch.dict(sys.modules, {"yt_dlp": SimpleNamespace(YoutubeDL=lambda _opts: _FakeYoutubeDL(info))}):
-            items = json.loads(extract_reel("https://www.instagram.com/reel/example/"))
-        self.assertEqual(len(items), 1)
-        self.assertEqual(items[0]["mediaType"], "VIDEO_MERGE")
-        self.assertEqual(items[0]["url"], "https://cdn.example/video")
-        self.assertEqual(items[0]["audioUrl"], "https://cdn.example/audio")
-
-
 class NewVideoSourceTest(unittest.TestCase):
+    def test_no_time_invented_for_date_only_uploads(self):
+        info = {"channel": "Artist", "upload_date": "20240229", "formats": [
+            {"url": "https://cdn.example/audio.m4a", "vcodec": "none", "acodec": "aac"}]}
+        with patch.dict(sys.modules, {"yt_dlp": SimpleNamespace(YoutubeDL=lambda options: _FakeYoutubeDL(info))}):
+            item = json.loads(extract_youtube_audio("https://youtu.be/video123"))[0]
+        self.assertEqual(item["author"], "Artist")
+        self.assertEqual(item["published"], "2024-02-29")
+
     def test_youtube_audio_selects_best_standalone_audio_without_video(self):
         info = {"http_headers": {"User-Agent": "SessionAgent"}, "formats": [
             {"url": "https://cdn.example/video.mp4", "vcodec": "h264", "acodec": "aac", "tbr": 3000, "protocol": "https"},

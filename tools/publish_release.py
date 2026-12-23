@@ -8,6 +8,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import urllib.error
 import urllib.request
@@ -49,24 +51,43 @@ def main():
     if args.check_auth or not args.publish:
         return
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-    apk = ROOT / "app/build/outputs/apk/debug/app-debug.apk"
-    artifact_dir = ROOT / "release"
-    artifact_dir.mkdir(exist_ok=True)
-    asset = artifact_dir / "BuMe-Downloader-v1.0.0-debug.apk"
-    asset.write_bytes(apk.read_bytes())
-    digest = hashlib.sha256(asset.read_bytes()).hexdigest()
+    build = ROOT / "app/build/outputs/apk/debug"
+    metadata = json.loads((build / "output-metadata.json").read_text(encoding="utf-8"))
+    element, = metadata["elements"]
+    version = element["versionName"]
+    if (metadata["applicationId"] != "app.kpoparchive" or metadata["variantName"] != "debug"
+            or element["outputFile"] != "app-debug.apk" or not re.fullmatch(r"\d+\.\d+\.\d+", version)):
+        raise SystemExit("Expected a versioned BuMe debug build.")
+    tag = f"v{version}"
+    notes = (ROOT / f"docs/release-{tag}.md").read_text(encoding="utf-8")
+    artifact_dir = ROOT / "release" / tag
+    artifact_dir.mkdir(parents=True, exist_ok=True)
+    asset = artifact_dir / f"BuMe-Downloader-{tag}-debug.apk"
+    shutil.copyfile(build / element["outputFile"], asset)
+    def sha256(file):
+        with file.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+    digest = sha256(asset)
     checksums = artifact_dir / "SHA256SUMS.txt"
     checksums.write_text(f"{digest}  {asset.name}\n", encoding="utf-8")
-    notes = (ROOT / "docs/release-v1.0.0.md").read_text(encoding="utf-8")
-    release = request(f"/repos/{REPO}/releases", {"tag_name": "v1.0.0", "target_commitish": commit, "name": "BuMe Downloader v1.0.0", "body": notes, "draft": True, "prerelease": False}, "POST")
-    print("Created draft release", release["html_url"], flush=True)
+    releases = f"/repos/{REPO}/releases"
+    release = next((item for item in request(releases) if item["tag_name"] == tag), None)
+    if release is None:
+        release = request(releases, {"tag_name": tag, "target_commitish": commit,
+            "name": f"BuMe Downloader {tag}", "body": notes, "draft": True, "prerelease": False}, "POST")
+    elif not release["draft"] or release["target_commitish"] != commit:
+        raise SystemExit(f"{tag} already exists or targets a different commit.")
+    print("Using draft release", release["html_url"], flush=True)
+    existing = {item["name"]: item for item in release["assets"]}
+    if existing.keys() - {asset.name, checksums.name}:
+        raise SystemExit("Unexpected assets in release draft.")
     for file in (asset, checksums):
         kind = "application/vnd.android.package-archive" if file.suffix == ".apk" else "text/plain"
-        uploaded = request(f"https://uploads.github.com/repos/{REPO}/releases/{release['id']}/assets?name={file.name}", file.read_bytes(), "POST", kind)
-        if uploaded.get("size") != file.stat().st_size:
-            raise RuntimeError("Uploaded asset size did not match local file; draft left unpublished")
-        print("Uploaded", uploaded["name"], uploaded["size"], flush=True)
-    published = request(f"/repos/{REPO}/releases/{release['id']}", {"draft": False}, "PATCH")
+        uploaded = existing.get(file.name) or request(f"https://uploads.github.com/repos/{REPO}/releases/{release['id']}/assets?name={file.name}", file.read_bytes(), "POST", kind)
+        if uploaded.get("size") != file.stat().st_size or uploaded.get("digest") != "sha256:" + sha256(file):
+            raise RuntimeError("Uploaded asset did not match local file. Draft left unpublished.")
+        print("Verified", uploaded["name"], uploaded["size"], flush=True)
+    published = request(f"{releases}/{release['id']}", {"draft": False, "make_latest": "true", "body": notes}, "PATCH")
     print("Published:", published["html_url"], flush=True)
     print("APK SHA-256:", digest, flush=True)
 
