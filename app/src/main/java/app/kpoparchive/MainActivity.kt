@@ -87,6 +87,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        app.updates.checkIfDue()
+    }
+
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); consumeShare(intent) }
     private fun clearToast() { toast = null }
     private fun consumeShare(intent: Intent?) {
@@ -180,8 +185,7 @@ class MainActivity : ComponentActivity() {
     private fun togglePost(post: PostEntity) {
         app.queueScope.launch {
             if (post.status == "PAUSED") {
-                dao.postState(post.id, "PENDING")
-                app.enqueue()
+                if (dao.resume(post.id) > 0) app.enqueue()
             } else dao.pause(post.id)
         }
     }
@@ -239,7 +243,7 @@ private fun ArchiveUi(
     videoQuality: String, updateVideoQuality: (String) -> Unit,
     themeMode: String, updateThemeMode: (String) -> Unit,
 ) {
-    var tab by remember { mutableIntStateOf(0) }
+    var tab by rememberSaveable { mutableIntStateOf(0) }
     var text by rememberSaveable { mutableStateOf("") }
     var selected by rememberSaveable { mutableStateOf("MEDIA") }
     val postsById by remember(posts) { derivedStateOf { posts.associateBy { it.id } } }
@@ -248,6 +252,8 @@ private fun ArchiveUi(
     var cookieMenu by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
+    val updates = (context.applicationContext as ArchiveApp).updates
+    val updateAvailable by updates.available.collectAsState()
     val snackbars = remember { SnackbarHostState() }
     LaunchedEffect(message) { message?.let { snackbars.showSnackbar(it); clearMessage() } }
     var folderName by remember {
@@ -275,20 +281,26 @@ private fun ArchiveUi(
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            if (tab != 0) {
-                Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Text(when (tab) { 1 -> "Queue"; 2 -> "History"; else -> "Settings" },
-                        style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
-                    ThemeSwitch(switchTheme)
+                Text(when (tab) { 0 -> "BuMe Downloader"; 1 -> "Queue"; 2 -> "History"; else -> "Settings" },
+                    style = if (tab == 0) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp, modifier = Modifier.weight(1f))
+                if (tab == 0 && updateAvailable) {
+                    IconButton(onClick = { tab = 3 }) {
+                        BadgedBox(badge = { Badge() }) {
+                            Icon(Icons.Default.SystemUpdate, "Update available", tint = Mint)
+                        }
+                    }
                 }
+                ThemeSwitch(switchTheme)
             }
             when (tab) {
                 0 -> LazyColumn(Modifier.fillMaxSize().imePadding(),
                     contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp)) {
                     item {
                         CollectForm(text, { text = it }, selected, { selected = it }, xPhotoSize, setXPhotoSize,
-                            videoQuality, updateVideoQuality, submit, switchTheme)
+                            videoQuality, updateVideoQuality, submit)
                     }
                     item {
                         Row(Modifier.fillMaxWidth().padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -331,6 +343,7 @@ private fun ArchiveUi(
                     }
                 }
                 else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                    SettingsPanel("App updates") { UpdateSettings(updates) }
                     SettingsPanel("Theme") {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf("system" to "System", "light" to "Light", "dark" to "Dark").forEach { (mode, label) ->
@@ -386,7 +399,7 @@ private fun serviceName(service: String): String = when(service) { "youtube" -> 
 private fun CollectForm(
     text: String, changeText: (String) -> Unit, mode: String, selectMode: (String) -> Unit,
     xSize: String, selectSize: (String) -> Unit, quality: String, selectQuality: (String) -> Unit,
-    submit: (String, String, Boolean) -> Unit, switchTheme: () -> Unit,
+    submit: (String, String, Boolean) -> Unit,
 ) {
     val audio = mode == "YOUTUBE_AUDIO"
     val colors = MaterialTheme.colorScheme
@@ -398,26 +411,22 @@ private fun CollectForm(
         (!audio || platforms.all { it == "YOUTUBE" })
     val invalid = text.isNotBlank() && !valid
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).selectableGroup()) {
-                for ((key, title) in listOf("MEDIA" to "Media", "YOUTUBE_AUDIO" to "Audio")) {
-                    val chosen = mode == key
-                    val tint = if (chosen) Mint else Muted
-                    Column(Modifier.weight(1f).selectable(chosen, role = Role.Tab, onClick = { selectMode(key) })) {
-                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center) {
-                            Icon(if (key == "MEDIA") Icons.Default.PermMedia else Icons.Default.MusicNote,
-                                null, tint = tint, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(title, color = if (chosen) colors.onBackground else Muted, fontSize = 16.sp,
-                                fontWeight = if (chosen) FontWeight.Bold else FontWeight.Medium)
-                        }
-                        HorizontalDivider(thickness = 2.dp, color = if (chosen) Mint else colors.outlineVariant)
+        Row(Modifier.fillMaxWidth().selectableGroup()) {
+            for ((key, title) in listOf("MEDIA" to "Media", "YOUTUBE_AUDIO" to "Audio")) {
+                val chosen = mode == key
+                val tint = if (chosen) Mint else Muted
+                Column(Modifier.weight(1f).selectable(chosen, role = Role.Tab, onClick = { selectMode(key) })) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center) {
+                        Icon(if (key == "MEDIA") Icons.Default.PermMedia else Icons.Default.MusicNote,
+                            null, tint = tint, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(title, color = if (chosen) colors.onBackground else Muted, fontSize = 16.sp,
+                            fontWeight = if (chosen) FontWeight.Bold else FontWeight.Medium)
                     }
+                    HorizontalDivider(thickness = 2.dp, color = if (chosen) Mint else colors.outlineVariant)
                 }
             }
-            Spacer(Modifier.width(10.dp))
-            ThemeSwitch(switchTheme)
         }
         TextField(value = text, onValueChange = changeText, modifier = Modifier.fillMaxWidth(),
             placeholder = { Text(if (audio) "Paste YouTube links" else "Paste one or more links", color = Muted) },
@@ -672,7 +681,7 @@ private fun PostCard(post: PostEntity, items: List<ImageEntity>, retry: (PostEnt
         "TIKTOK" -> "TikTok"
         else -> post.platform
     }
-    val progressText = if (items.isEmpty()) label else "$label · $percent%"
+    val progressText = if (items.isEmpty() || post.status == "CANCELLED") label else "$label · $percent%"
     Surface(color = Ink) {
         Column {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -708,9 +717,18 @@ private fun PostCard(post: PostEntity, items: List<ImageEntity>, retry: (PostEnt
                     Text(post.url, color = Muted, fontSize = 11.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     post.error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
                     if (post.active) {
+                    val app = LocalContext.current.applicationContext as ArchiveApp
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         TextButton(onClick = { togglePost(post) }) {
                             Icon(if (post.status == "PAUSED") Icons.Default.PlayArrow else Icons.Default.Pause, null)
                             Text(if (post.status == "PAUSED") "Resume" else "Pause")
+                        }
+                        TextButton(onClick = { app.cancelDownload(post.id) },
+                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
+                            Icon(Icons.Default.Close, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Cancel")
+                        }
                         }
                     } else if (failed) {
                         TextButton(onClick = { retry(post) }) {

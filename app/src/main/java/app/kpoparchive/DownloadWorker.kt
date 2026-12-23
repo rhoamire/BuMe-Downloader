@@ -57,9 +57,9 @@ class DownloadWorker(ctx: Context, params: WorkerParameters): CoroutineWorker(ct
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    Log.e(TAG, "Post ${next.id} failed", e)
-                    dao.postState(next.id, "FAILED", e.message ?: "Download failed")
-                    if (next.platform.startsWith("INSTAGRAM")) {
+                    val failed = dao.finish(next.id, "FAILED", e.message ?: "Download failed") == 1
+                    if (failed) Log.e(TAG, "Post ${next.id} failed", e)
+                    if (failed && next.platform.startsWith("INSTAGRAM")) {
                         next.batchId?.let { dao.stopInstagramBatch(it, next.id,
                             "Instagram batch stopped after an earlier error. Retry this link separately.") }
                     }
@@ -78,18 +78,20 @@ class DownloadWorker(ctx: Context, params: WorkerParameters): CoroutineWorker(ct
         var resolved: List<ExtractedMedia>? = null
         var images = dao.imagesFor(postId)
         if (images.isEmpty()) {
+            if (dao.postStatus(postId) != "DOWNLOADING") return
             val media = savedPost.resolve(applicationContext, sessionHeaders = stream)
             currentCoroutineContext().ensureActive()
             val identified = savedPost.identified(media)
             val app = applicationContext as ArchiveApp
             app.db.withTransaction {
+                if (dao.postStatus(postId) != "DOWNLOADING") return@withTransaction
                 dao.identify(postId, identified.url, identified.platform, identified.author, identified.published)
                 dao.addImages(identified.rows(media))
             }
             images = dao.imagesFor(postId)
             resolved = media
         }
-        if (dao.postStatus(postId) == "PAUSED") return
+        if (dao.postStatus(postId) != "DOWNLOADING") return
         var done = 0
         Log.i(TAG, "Post $postId has ${images.size} media task(s)")
         val instagram = savedPost.platform.startsWith("INSTAGRAM")
@@ -97,13 +99,13 @@ class DownloadWorker(ctx: Context, params: WorkerParameters): CoroutineWorker(ct
         for (queuedImage in images) {
             if (queuedImage.state == "COMPLETE" || queuedImage.state == "DUPLICATE") { done++; continue }
             currentCoroutineContext().ensureActive()
-            if (dao.postStatus(postId) == "PAUSED") return
+            if (dao.postStatus(postId) != "DOWNLOADING") return
             notification.update("Saving file ${done + 1} of ${images.size}", done, images.size)
             var image = queuedImage
             var temp: File? = null
             val scratchFiles = mutableListOf<File>()
             try {
-                dao.imageState(image.id, "DOWNLOADING", 0)
+                if (dao.imageState(image.id, "DOWNLOADING", 0) == 0) return
                 if (instagram && resolved == null && savedPost.retryRequested) {
                     val fresh = image.matchRefresh(refreshed.getOrThrow(), images.size)
                     image = image.copy(sourceUrl = fresh.url, requestHeadersJson = fresh.headersJson,
@@ -136,7 +138,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters): CoroutineWorker(ct
                     downloadToFile(image.sourceUrl, image.requestHeadersJson, videoTemp, image.id, postId, 0, 45)
                     downloadToFile(image.audioSourceUrl, image.audioHeadersJson, audioTemp, image.id, postId, 45, 45)
                     mergeVideoAndAudio(videoTemp, audioTemp, temp!!)
-                    if (dao.postStatus(postId) == "PAUSED") throw PauseSignal()
+                    checkRunning(postId)
                     dao.imageState(image.id, "DOWNLOADING", 95)
                 } else {
                     temp = File.createTempFile("archive-", ".part", applicationContext.cacheDir)
@@ -161,22 +163,30 @@ class DownloadWorker(ctx: Context, params: WorkerParameters): CoroutineWorker(ct
                 } else MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
                     ?: if (image.mediaType.startsWith("VIDEO")) "video/mp4" else "image/jpeg"
                 val selectedTree = applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE).getString("tree", null)?.let(android.net.Uri::parse)
+                checkRunning(postId)
                 val savedUri = if (selectedTree != null) {
                     val root = DocumentFile.fromTreeUri(applicationContext, selectedTree) ?: throw ExtractionException("Selected folder is unavailable")
                     val outputFile = root.createFile(mime, image.filename) ?: throw ExtractionException("Could not create image in selected folder")
-                    try { copy(file, outputFile.uri) } catch (e: Exception) { outputFile.delete(); throw e }; outputFile.uri
+                    try { copy(file, outputFile.uri, postId) } catch (e: Exception) { outputFile.delete(); throw e }; outputFile.uri
                 } else {
                     val values = ContentValues().apply { put(MediaStore.MediaColumns.DISPLAY_NAME, image.filename); put(MediaStore.MediaColumns.MIME_TYPE, mime); put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/BuMe Downloader"); put(MediaStore.MediaColumns.IS_PENDING, 1) }
                     val uri = applicationContext.contentResolver.insert(MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values) ?: throw ExtractionException("Could not create a file in Downloads")
-                    try { copy(file, uri); applicationContext.contentResolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null) } catch (e: Exception) { applicationContext.contentResolver.delete(uri, null, null); throw e }; uri
+                    try { copy(file, uri, postId); applicationContext.contentResolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null) } catch (e: Exception) { applicationContext.contentResolver.delete(uri, null, null); throw e }; uri
                 }
-                dao.imageState(image.id, "COMPLETE", 100, uri = savedUri.toString(), hash = hash); done++
-            } catch (e: PauseSignal) {
+                if (dao.imageState(image.id, "COMPLETE", 100, uri = savedUri.toString(), hash = hash) == 0) {
+                    // Cancellation won the race after the last write, before this file was committed.
+                    if (selectedTree == null) applicationContext.contentResolver.delete(savedUri, null, null)
+                    else DocumentFile.fromSingleUri(applicationContext, savedUri)?.delete()
+                    return
+                }
+                done++
+            } catch (e: StopPost) {
                 dao.imageState(image.id, "PENDING")
                 return
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (dao.postStatus(postId) == "CANCELLED") return
                 Log.e(TAG, "Media task ${image.id} failed (${image.mediaType})", e)
                 dao.imageState(image.id, "FAILED", error = e.message ?: "Download failed")
             }
@@ -184,12 +194,28 @@ class DownloadWorker(ctx: Context, params: WorkerParameters): CoroutineWorker(ct
             setProgress(androidx.work.workDataOf("done" to done, "total" to images.size))
         }
         val failed = dao.imagesFor(postId).count { it.state == "FAILED" }
-        dao.postState(postId, if (failed == 0) "COMPLETE" else "PARTIAL", if (failed > 0) "$failed item(s) failed" else null)
+        dao.finish(postId, if (failed == 0) "COMPLETE" else "PARTIAL", if (failed > 0) "$failed item(s) failed" else null)
     }
 
-    private fun copy(file: File, uri: android.net.Uri) {
+    private suspend fun checkRunning(id: Long) {
+        currentCoroutineContext().ensureActive()
+        if (dao.postStatus(id) != "DOWNLOADING") throw StopPost()
+    }
+
+    private suspend fun copy(file: File, uri: android.net.Uri, postId: Long) {
         val output = applicationContext.contentResolver.openOutputStream(uri) ?: throw ExtractionException("Could not open the destination file")
-        file.inputStream().use { input -> output.use { input.copyTo(it, 64 * 1024) } }
+        output.use {
+            file.inputStream().use { input ->
+                val buffer = ByteArray(64 * 1024)
+                var chunks = 0
+                while (true) {
+                    val size = input.read(buffer)
+                    if (size < 0) break
+                    if (chunks++ % 64 == 0) checkRunning(postId)
+                    output.write(buffer, 0, size)
+                }
+            }
+        }
     }
 
     private suspend fun downloadToFile(
@@ -212,7 +238,12 @@ class DownloadWorker(ctx: Context, params: WorkerParameters): CoroutineWorker(ct
         val builder = requestBuilder.build().newBuilder()
         if (chunked) builder.header("Range", "bytes=$total-${total + 10 * 1024 * 1024 - 1}").header("Accept-Encoding", "identity")
         val before = total
-        client.newCall(builder.build()).execute().use { response ->
+        val call = client.newCall(builder.build())
+        val transfers = (applicationContext as ArchiveApp).activeTransfers
+        transfers[postId] = call
+        try {
+        checkRunning(postId)
+        call.execute().use { response ->
             if (!response.isSuccessful) throw ExtractionException("Media server returned HTTP ${response.code}")
             val body = response.body ?: throw ExtractionException("Empty media response")
             if (response.code == 206) {
@@ -232,7 +263,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters): CoroutineWorker(ct
                     val now = android.os.SystemClock.elapsedRealtime()
                     if (now - lastUpdate < 300) continue
                     lastUpdate = now
-                    if (dao.postStatus(postId) == "PAUSED") throw PauseSignal()
+                    checkRunning(postId)
                     val fraction = if (expectedLength > 0) (total * progressRange / expectedLength).toInt() else 0
                     val progress = (progressStart + fraction).coerceIn(progressStart, progressStart + progressRange)
                     dao.imageState(imageId, "DOWNLOADING", progress)
@@ -245,11 +276,12 @@ class DownloadWorker(ctx: Context, params: WorkerParameters): CoroutineWorker(ct
                 expectedLength = total
             }
         }
+        } finally { transfers.remove(postId, call) }
         if (total == before) throw ExtractionException("Media server returned an empty chunk")
         } while (chunked && total < expectedLength)
         }
         if (expectedLength >= 0 && total != expectedLength) throw ExtractionException("Media transfer was incomplete")
-        if (dao.postStatus(postId) == "PAUSED") throw PauseSignal()
+        checkRunning(postId)
         dao.imageState(imageId, "DOWNLOADING", progressStart + progressRange)
         Log.i(TAG, "Transferred media $imageId: $total bytes in ${android.os.SystemClock.elapsedRealtime() - startedAt} ms, chunked=$chunked")
     }
@@ -266,7 +298,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters): CoroutineWorker(ct
         if (!output.isFile || output.length() == 0L) throw ExtractionException("FFmpeg returned success but produced an empty Reel file.")
     }
 
-    private class PauseSignal: Exception()
+    private class StopPost: Exception()
 
     companion object { private const val TAG = "ArchiveDownloadWorker" }
 }

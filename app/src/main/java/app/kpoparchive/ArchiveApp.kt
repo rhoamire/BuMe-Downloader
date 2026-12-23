@@ -11,6 +11,14 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 class ArchiveApp: Application() {
+    internal val updates by lazy { AppUpdates(this) }
+    internal val activeTransfers = java.util.concurrent.ConcurrentHashMap<Long, okhttp3.Call>()
+
+    internal fun cancelDownload(id: Long) {
+        queueScope.launch {
+            if (db.dao().cancel(id)) activeTransfers[id]?.cancel()
+        }
+    }
     val queueScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     lateinit var db: ArchiveDb; private set
     override fun onCreate() {

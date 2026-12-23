@@ -49,8 +49,21 @@ data class ImageEntity(@PrimaryKey(autoGenerate = true) val id: Long = 0, val po
     @Query("SELECT status FROM posts WHERE id=:id") suspend fun postStatus(id: Long): String?
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun addPost(post: PostEntity): Long
     @Insert suspend fun addImages(images: List<ImageEntity>)
-    @Query("UPDATE posts SET status=:status,error=:error WHERE id=:id") suspend fun postState(id: Long, status: String, error: String? = null)
-    @Query("UPDATE images SET state=:state,progress=:progress,error=:error,outputUri=:uri,sha256=:hash WHERE id=:id") suspend fun imageState(id: Long, state: String, progress: Int = 0, error: String? = null, uri: String? = null, hash: String? = null)
+    @Query("UPDATE posts SET status=:status,error=:error WHERE id=:id AND status='DOWNLOADING'")
+    suspend fun finish(id: Long, status: String, error: String? = null): Int
+    @Query("UPDATE posts SET status='PENDING' WHERE id=:id AND status='PAUSED'")
+    suspend fun resume(id: Long): Int
+    @Query("UPDATE posts SET status='CANCELLED',error=NULL WHERE id=:id AND status IN ('PENDING','DOWNLOADING','PAUSED')")
+    suspend fun cancelPost(id: Long): Int
+    @Query("UPDATE images SET state='CANCELLED',progress=0,error=NULL WHERE postId=:id AND state NOT IN ('COMPLETE','DUPLICATE')")
+    suspend fun cancelUnfinished(id: Long)
+    @Transaction
+    suspend fun cancel(id: Long): Boolean {
+        if (cancelPost(id) == 0) return false
+        cancelUnfinished(id)
+        return true
+    }
+    @Query("UPDATE images SET state=:state,progress=:progress,error=:error,outputUri=:uri,sha256=:hash WHERE id=:id AND state!='CANCELLED'") suspend fun imageState(id: Long, state: String, progress: Int = 0, error: String? = null, uri: String? = null, hash: String? = null): Int
     @Query("UPDATE posts SET status='PAUSED' WHERE id=:id AND status IN ('PENDING','DOWNLOADING')")
     suspend fun pause(id: Long)
     @Query("UPDATE images SET filename=:filename,mediaType=:mediaType WHERE id=:id") suspend fun refreshFilename(id: Long, filename: String, mediaType: String)

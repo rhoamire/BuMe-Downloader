@@ -4,14 +4,15 @@
 
 **Bulk Media Downloader** saves photos, videos and audio directly on Android. Paste a mix of links in **Media**, pick individual files with **Review**, or switch to **Audio** for YouTube tracks.
 
-[Download v1.0.3 APK](https://github.com/rhoamire/BuMe-Downloader/releases/download/v1.0.3/BuMe-Downloader-v1.0.3-debug.apk) · [Release notes and checksums](https://github.com/rhoamire/BuMe-Downloader/releases/tag/v1.0.3) · [Cookie guide](docs/cookies.md) · [Known limitations](#known-limitations)
+[Download v1.0.4 APK](https://github.com/rhoamire/BuMe-Downloader/releases/download/v1.0.4/BuMe-Downloader-v1.0.4-debug.apk) · [Release notes and checksums](https://github.com/rhoamire/BuMe-Downloader/releases/tag/v1.0.4) · [Cookie guide](docs/cookies.md) · [Known limitations](#known-limitations)
 
-## What's new in 1.0.3
+## What's new in 1.0.4
 
-- **Two download modes** replace six source buttons. Paste links to see the relevant quality controls.
-- **Public Instagram downloads work without cookies.** Mixed carousels keep photos and videos in slide order. Upgrading removes any Instagram session previously imported into BuMe.
-- **Background downloads** continue when you leave the app. Each post has a compact progress row that expands to show its files.
-- **Creator and posting time** appear in Review, Queue and History when available. Previously saved posts stay in your history without new lookups.
+- **In-app updates.** BuMe checks GitHub for stable releases when you open the app. Choose when to download and install, or turn off automatic checks in Settings.
+- **Cancel a post.** Expand a row in Recent downloads or Queue to stop its remaining files. Saved files stay in History and other posts continue in order.
+- **Home header.** The app name and theme switch sit above the Media and Audio tabs. An update icon appears beside the title when a newer version is available.
+
+**Coming from 1.0.3 or earlier?** [Install 1.0.4 manually](#install) over your existing copy. Future releases can be installed from **Settings → App updates**.
 
 ## Sources
 
@@ -24,17 +25,27 @@
 | TikTok | Individual videos, with the same quality choices. |
 | YouTube Audio | Best available standalone audio, preserving its native M4A or WebM/Opus format. |
 
-Downloads use one persistent queue with progress, pause/restart, retries, and history. Files go to **Downloads/BuMe Downloader** or a folder you choose. Photos, videos, and audio remain individual files; the app does not create ZIP archives. Completed links can be downloaded again with distinct filenames. Source URLs and content hashes remain in local history.
+Downloads continue in the background through one persistent queue. Files go to **Downloads/BuMe Downloader** or a folder you choose. BuMe saves each file separately and assigns a distinct filename when you download the same link again. Source URLs and content hashes remain in local history.
 
 ## Install
 
 The debug-signed APK supports **Android 8.0+** on **arm64-v8a** and **x86_64** devices.
 
-1. Download `BuMe-Downloader-v1.0.3-debug.apk` from the [release assets](https://github.com/rhoamire/BuMe-Downloader/releases/tag/v1.0.3). You can compare its SHA-256 with `SHA256SUMS.txt` on the same page.
+1. Download `BuMe-Downloader-v1.0.4-debug.apk` from the [release assets](https://github.com/rhoamire/BuMe-Downloader/releases/tag/v1.0.4). You can compare its SHA-256 with `SHA256SUMS.txt` on the same page.
 2. Open the APK on your phone. If prompted, allow your browser or file manager to install apps.
 3. Tap **Install** or **Update**, then open **BuMe Downloader**. For progress notifications on Android 13+, go to **Settings → Download notifications**.
 
-**Upgrading from the GitHub 1.0.0 APK?** Install over your existing copy to keep your queue and history. Both APKs use the same signing certificate. The database upgrade is forward-only. Avoid reinstalling 1.0.0 over the upgraded database. Locally rebuilt APKs may use a different signature. Uninstalling clears the queue, history and imported sessions.
+The GitHub APKs for 1.0.0, 1.0.3 and 1.0.4 share a signing certificate. Choose **Update** to keep your queue and history. If you're upgrading from 1.0.0, BuMe removes its old Instagram session and upgrades the database. Avoid downgrading afterward. Locally rebuilt APKs may have a different signature. Uninstalling clears the queue, history and imported sessions.
+
+### In-app updates (1.0.4 and later)
+
+After a successful check, BuMe waits 24 hours before checking automatically again when you open it. Turn this off or check manually in **Settings → App updates**. The check contacts GitHub without sending your download list or imported sessions.
+
+1. Tap the update icon beside **BuMe Downloader** when it appears, or open **Settings → App updates**.
+2. Review the version and file size. Tap **Download update** to start. BuMe verifies the GitHub SHA-256 digest, package name, version and signing certificate.
+3. Tap **Install update**. If prompted, allow installs from BuMe in Android settings, then confirm the update in Android's installer. You can revoke the permission afterward.
+
+If the signing certificates differ, use a build from the same source as your installed copy. The updater accepts stable `vMAJOR.MINOR.PATCH` tags with the matching `BuMe-Downloader-vMAJOR.MINOR.PATCH-debug.apk` asset.
 
 ## Use
 
@@ -43,6 +54,8 @@ The debug-signed APK supports **Android 8.0+** on **arm64-v8a** and **x86_64** d
 3. The relevant controls appear after pasting. Choose an X photo size or a YouTube/TikTok quality if desired. **Best available** is the default. A resolution cap uses the best source within the limit; it never upscales. Portrait quality uses the shorter edge.
 4. Tap **Download all** or **Download audio** for bulk downloading, or **Review** for one post at a time. Review allows item selection and per-photo X size choices.
 5. Check **Recent downloads** or **Queue**. Both show all posts with active jobs first. Tap a progress bar to expand file details, pause, resume or retry failed files. Each file contributes equally to the percentage. **History** lists saved files and can open them in another installed app.
+
+Use **Pause** if you want to resume later. To stop a queued, downloading or paused post, expand it and tap **Cancel**. You can submit the link again later. If an extractor or media merge is already running, the next post may wait for that step to finish.
 
 Review, expanded queue entries and History show the creator and publication date when the source supplies them. Times use your device time zone. Date-only uploads retain their calendar date. The queued time is separate. Older downloads remain intact without fetching their metadata again.
 
@@ -125,7 +138,9 @@ The application ID/Kotlin package remains `app.kpoparchive` for compatibility wi
 
 ## Verification
 
-- The debug APK builds successfully. **18 Kotlin unit tests** and **35 Python bridge tests** pass.
+- The 1.0.4 debug APK builds successfully. **24 Kotlin unit tests**, **35 Python bridge tests** and **3 Android device tests** passed.
+- On a Galaxy S25 Ultra, 1.0.4 checked GitHub automatically and manually. An opt-in device test downloaded the published 1.0.3 APK, verified its digest and rejected the downgrade. Installation of a newer release still needs an end-to-end check.
+- An isolated Room test covered cancelling queued, active and paused posts, preserving saved files and continuing to the next post.
 - On the Galaxy S25 Ultra, the Media form showed both quality menus for mixed X and YouTube links. Review displayed the creator and posting time for an eight-item Instagram carousel. A Reel saved through Android Share retained those details in History.
 - Live device checks on a Galaxy S25 Ultra saved X media, five-image Instagram carousels, an FFmpeg-merged Reel, YouTube video, TikTok video, and YouTube M4A audio.
 - The user verified the video-quality options on-device.
